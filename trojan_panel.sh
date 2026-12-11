@@ -35,7 +35,7 @@ else
 	 blue "             本VPS的IP为 $local_addr"
 	green "================================================="
 	sleep 2s
-if [ $real_addr == $local_addr ] ; then
+if [ "$real_addr" == "$local_addr" ] ; then
 	green "================================================="
 	blue "        现在开始更新系统并安装必要组件"
 	green "================================================="
@@ -145,11 +145,22 @@ http {
 }
 EOF
 	systemctl restart nginx
-	curl https://get.acme.sh | sh
-  ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-	~/.acme.sh/acme.sh --issue -d $your_domain --nginx
-	~/.acme.sh/acme.sh --installcert -d $your_domain --key-file /usr/local/etc/trojan/private.key --fullchain-file /usr/local/etc/trojan/cert.crt
-	~/.acme.sh/acme.sh --upgrade --auto-upgrade
+	if ! command -v crontab >/dev/null 2>&1; then
+		apt install -y cron >/dev/null 2>&1
+		systemctl enable cron >/dev/null 2>&1
+		systemctl start cron >/dev/null 2>&1
+	fi
+	if [ ! -f "$HOME/.acme.sh/acme.sh" ]; then
+		curl https://get.acme.sh | sh || curl https://get.acme.sh | sh -s -- --force
+	fi
+	"$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+	"$HOME/.acme.sh/acme.sh" --issue -d "$your_domain" --nginx --server letsencrypt
+	if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer"; then
+		"$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" --ecc --key-file /usr/local/etc/trojan/private.key --fullchain-file /usr/local/etc/trojan/cert.crt
+	elif test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
+		"$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" --key-file /usr/local/etc/trojan/private.key --fullchain-file /usr/local/etc/trojan/cert.crt
+	fi
+	"$HOME/.acme.sh/acme.sh" --upgrade --auto-upgrade
 	chmod -R 755 /usr/local/etc/trojan
 	if test -s /usr/local/etc/trojan/cert.crt; then
 		green " "

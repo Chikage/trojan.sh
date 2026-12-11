@@ -68,41 +68,30 @@ EOF
     wget https://github.com/xxxbrian/trojan.sh/raw/main/fakesite.zip >/dev/null 2>&1
     unzip fakesite.zip >/dev/null 2>&1
     sleep 5
-    if [ ! -d "/usr/src" ]; then
-        mkdir /usr/src
+    mkdir -p /usr/src/trojan-cert/"$your_domain" /usr/src/trojan-temp
+    if [ ! -d "/usr/src/trojan-cert/$your_domain" ]; then
+        red "不存在/usr/src/trojan-cert/$your_domain目录"
+        exit 1
     fi
-    if [ ! -d "/usr/src/trojan-cert" ]; then
-        mkdir /usr/src/trojan-cert /usr/src/trojan-temp
-        mkdir /usr/src/trojan-cert/$your_domain
-        if [ ! -d "/usr/src/trojan-cert/$your_domain" ]; then
-            red "不存在/usr/src/trojan-cert/$your_domain目录"
-            exit 1
-        fi
-        ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-        ~/.acme.sh/acme.sh  --issue  -d $your_domain  --nginx
-        if test -s /root/.acme.sh/$your_domain/fullchain.cer; then
-            cert_success="1"
-        fi
-    elif [ -f "/usr/src/trojan-cert/$your_domain/fullchain.cer" ]; then
-        cd /usr/src/trojan-cert/$your_domain
+    if [ -f "/usr/src/trojan-cert/$your_domain/fullchain.cer" ]; then
+        cd /usr/src/trojan-cert/"$your_domain"
         create_time=`stat -c %Y fullchain.cer`
         now_time=`date +%s`
         minus=$(($now_time - $create_time ))
-        if [  $minus -gt 5184000 ]; then
-            ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-            ~/.acme.sh/acme.sh  --issue  -d $your_domain  --nginx
-            if test -s /root/.acme.sh/$your_domain/fullchain.cer; then
+        if [ $minus -gt 5184000 ]; then
+            "$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+            "$HOME/.acme.sh/acme.sh" --issue -d "$your_domain" --nginx --server letsencrypt
+            if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer" || test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
                 cert_success="1"
             fi
-        else 
+        else
             green "检测到域名$your_domain证书存在且未超过60天，无需重新申请"
             cert_success="1"
-        fi        
-    else 
-        mkdir /usr/src/trojan-cert/$your_domain
-        ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-        ~/.acme.sh/acme.sh  --issue  -d $your_domain  --nginx
-        if test -s /root/.acme.sh/$your_domain/fullchain.cer; then
+        fi
+    else
+        "$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+        "$HOME/.acme.sh/acme.sh" --issue -d "$your_domain" --nginx --server letsencrypt
+        if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer" || test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
             cert_success="1"
         fi
     fi
@@ -266,10 +255,19 @@ EOF
         chmod +x ${systempwd}trojan.service
         systemctl enable trojan.service
         cd /root
-        ~/.acme.sh/acme.sh  --installcert  -d  $your_domain   \
-            --key-file   /usr/src/trojan-cert/$your_domain/private.key \
-            --fullchain-file  /usr/src/trojan-cert/$your_domain/fullchain.cer \
-            --reloadcmd  "systemctl restart trojan"	
+        if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer"; then
+            "$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" --ecc \
+                --key-file /usr/src/trojan-cert/$your_domain/private.key \
+                --fullchain-file /usr/src/trojan-cert/$your_domain/fullchain.cer \
+                --reloadcmd "systemctl restart trojan"
+        elif test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
+            "$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" \
+                --key-file /usr/src/trojan-cert/$your_domain/private.key \
+                --fullchain-file /usr/src/trojan-cert/$your_domain/fullchain.cer \
+                --reloadcmd "systemctl restart trojan"
+        else
+            systemctl restart trojan
+        fi
         green "==========================================================================="
         green "windows客户端路径/usr/src/trojan-cli/trojan-cli.zip，此客户端已配置好所有参数"
         green "==========================================================================="
@@ -384,7 +382,7 @@ function preinstall_check(){
     read your_domain
     real_addr=`ping ${your_domain} -c 1 | sed '1{s/[^(]*(//;s/).*//;q}'`
     local_addr=`curl ipv4.icanhazip.com`
-    if [ $real_addr == $local_addr ] ; then
+    if [ "$real_addr" == "$local_addr" ] ; then
         green "=========================================="
         green "       域名解析正常，开始安装trojan"
         green "=========================================="
@@ -409,6 +407,7 @@ function preinstall_check(){
 
 function repair_cert(){
     systemctl stop nginx
+    $systemPackage -y install net-tools socat >/dev/null 2>&1
     #iptables -I INPUT -p tcp --dport 80 -j ACCEPT
     #iptables -I INPUT -p tcp --dport 443 -j ACCEPT
     Port80=`netstat -tlpn | awk -F '[: ]+' '$1=="tcp"{print $5}' | grep -w 80`
@@ -426,13 +425,21 @@ function repair_cert(){
     read your_domain
     real_addr=`ping ${your_domain} -c 1 | sed '1{s/[^(]*(//;s/).*//;q}'`
     local_addr=`curl ipv4.icanhazip.com`
-    if [ $real_addr == $local_addr ] ; then
-        ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-        ~/.acme.sh/acme.sh  --issue  -d $your_domain  --standalone
-        ~/.acme.sh/acme.sh  --installcert  -d  $your_domain   \
-            --key-file   /usr/src/trojan-cert/$your_domain/private.key \
-            --fullchain-file /usr/src/trojan-cert/$your_domain/fullchain.cer \
-            --reloadcmd  "systemctl restart trojan"
+    if [ "$real_addr" == "$local_addr" ] ; then
+        mkdir -p /usr/src/trojan-cert/"$your_domain"
+        "$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+        "$HOME/.acme.sh/acme.sh" --issue -d "$your_domain" --standalone --server letsencrypt --force
+        if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer"; then
+            "$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" --ecc \
+                --key-file /usr/src/trojan-cert/$your_domain/private.key \
+                --fullchain-file /usr/src/trojan-cert/$your_domain/fullchain.cer \
+                --reloadcmd "systemctl restart trojan"
+        elif test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
+            "$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" \
+                --key-file /usr/src/trojan-cert/$your_domain/private.key \
+                --fullchain-file /usr/src/trojan-cert/$your_domain/fullchain.cer \
+                --reloadcmd "systemctl restart trojan"
+        fi
         if test -s /usr/src/trojan-cert/$your_domain/fullchain.cer; then
             green "证书申请成功"
             systemctl restart trojan
@@ -502,14 +509,30 @@ function update_trojan(){
 }
 
 function install_acme(){
-    file_path="~/.acme.sh/acme.sh/"
+    if ! command -v crontab >/dev/null 2>&1; then
+        if [ "$release" == "centos" ]; then
+            $systemPackage -y install cronie >/dev/null 2>&1
+            systemctl enable crond >/dev/null 2>&1
+            systemctl start crond >/dev/null 2>&1
+        else
+            $systemPackage update >/dev/null 2>&1
+            $systemPackage -y install cron >/dev/null 2>&1
+            systemctl enable cron >/dev/null 2>&1
+            systemctl start cron >/dev/null 2>&1
+        fi
+    fi
+    if ! command -v socat >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+        $systemPackage -y install socat curl >/dev/null 2>&1
+    fi
+    file_path="$HOME/.acme.sh/acme.sh"
     if [ -f "$file_path" ]
     then
-        red "$file_path 已存在"
+        green "$file_path 已存在"
     else
         blue "$file_path 不存在，现在安装"
-        curl https://get.acme.sh | sh
+        curl https://get.acme.sh | sh || curl https://get.acme.sh | sh -s -- --force
     fi
+    "$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
 }
 
 start_menu(){

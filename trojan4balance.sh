@@ -160,13 +160,21 @@ unzip web.zip
 systemctl start nginx
 
 #申请https证书
-mkdir /usr/src/trojan-cert
-curl https://get.acme.sh | sh
-~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-~/.acme.sh/acme.sh --issue -d $1 --standalone
-~/.acme.sh/acme.sh  --installcert  -d  $1   \
---key-file   /usr/src/trojan-cert/private.key \
---fullchain-file /usr/src/trojan-cert/fullchain.cer
+mkdir -p /usr/src/trojan-cert
+if [ ! -f "$HOME/.acme.sh/acme.sh" ]; then
+    curl https://get.acme.sh | sh || curl https://get.acme.sh | sh -s -- --force
+fi
+"$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+"$HOME/.acme.sh/acme.sh" --issue -d "$1" --standalone --server letsencrypt
+if test -s "$HOME/.acme.sh/${1}_ecc/fullchain.cer"; then
+    "$HOME/.acme.sh/acme.sh" --install-cert -d "$1" --ecc \
+        --key-file /usr/src/trojan-cert/private.key \
+        --fullchain-file /usr/src/trojan-cert/fullchain.cer
+elif test -s "$HOME/.acme.sh/$1/fullchain.cer"; then
+    "$HOME/.acme.sh/acme.sh" --install-cert -d "$1" \
+        --key-file /usr/src/trojan-cert/private.key \
+        --fullchain-file /usr/src/trojan-cert/fullchain.cer
+fi
 if test -s /usr/src/trojan-cert/fullchain.cer; then
     cd /usr/src
     #wget https://github.com/trojan-gfw/trojan/releases/download/v1.13.0/trojan-1.13.0-linux-amd64.tar.xz

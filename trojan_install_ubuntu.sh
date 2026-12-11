@@ -70,13 +70,23 @@ EOF
 
 systemctl restart nginx.service
 
-curl https://get.acme.sh | sh
-~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-~/.acme.sh/acme.sh  --issue  -d $domain  --webroot /usr/share/nginx/html/
-~/.acme.sh/acme.sh  --installcert  -d  $domain   \
-        --key-file   /etc/nginx/ssl/$domain.key \
+sudo apt-get -y install socat cron >/dev/null 2>&1
+if [ ! -f "$HOME/.acme.sh/acme.sh" ]; then
+    curl https://get.acme.sh | sh || curl https://get.acme.sh | sh -s -- --force
+fi
+"$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+"$HOME/.acme.sh/acme.sh" --issue -d "$domain" --webroot /usr/share/nginx/html/ --server letsencrypt
+if test -s "$HOME/.acme.sh/${domain}_ecc/fullchain.cer"; then
+    "$HOME/.acme.sh/acme.sh" --install-cert -d "$domain" --ecc \
+        --key-file /etc/nginx/ssl/$domain.key \
         --fullchain-file /etc/nginx/ssl/fullchain.cer \
-        --reloadcmd  "service nginx force-reload"
+        --reloadcmd "service nginx force-reload"
+elif test -s "$HOME/.acme.sh/$domain/fullchain.cer"; then
+    "$HOME/.acme.sh/acme.sh" --install-cert -d "$domain" \
+        --key-file /etc/nginx/ssl/$domain.key \
+        --fullchain-file /etc/nginx/ssl/fullchain.cer \
+        --reloadcmd "service nginx force-reload"
+fi
 
 cd /etc/trojan/
 rm -f /etc/trojan/config.json

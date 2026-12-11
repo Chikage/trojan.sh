@@ -51,7 +51,7 @@ green "======================="
 read your_domain
 real_addr=`ping ${your_domain} -c 1 | sed '1{s/[^(]*(//;s/).*//;q}'`
 local_addr=`curl ipv4.icanhazip.com`
-if [ $real_addr == $local_addr ] ; then
+if [ "$real_addr" == "$local_addr" ] ; then
 	green "=========================================="
 	green "域名解析正常，开启安装nginx并申请https证书"
 	green "=========================================="
@@ -66,14 +66,26 @@ if [ $real_addr == $local_addr ] ; then
     	unzip web.zip
 	systemctl restart nginx.service
 	#申请https证书
-	mkdir /usr/src/trojan-cert
-	curl https://get.acme.sh | sh
-    ~/.acme.sh/acme.sh  --register-account  -m myemail@example.com --server zerossl
-	~/.acme.sh/acme.sh  --issue  -d $your_domain  --webroot /usr/share/nginx/html/
-    	~/.acme.sh/acme.sh  --installcert  -d  $your_domain   \
-        --key-file   /usr/src/trojan-cert/private.key \
-        --fullchain-file /usr/src/trojan-cert/fullchain.cer \
-        --reloadcmd  "systemctl force-reload  nginx.service"
+	mkdir -p /usr/src/trojan-cert
+	yum -y install socat cronie >/dev/null 2>&1
+	systemctl enable crond >/dev/null 2>&1
+	systemctl start crond >/dev/null 2>&1
+	if [ ! -f "$HOME/.acme.sh/acme.sh" ]; then
+		curl https://get.acme.sh | sh || curl https://get.acme.sh | sh -s -- --force
+	fi
+	"$HOME/.acme.sh/acme.sh" --set-default-ca --server letsencrypt
+	"$HOME/.acme.sh/acme.sh" --issue -d "$your_domain" --webroot /usr/share/nginx/html/ --server letsencrypt
+	if test -s "$HOME/.acme.sh/${your_domain}_ecc/fullchain.cer"; then
+		"$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" --ecc \
+			--key-file /usr/src/trojan-cert/private.key \
+			--fullchain-file /usr/src/trojan-cert/fullchain.cer \
+			--reloadcmd "systemctl force-reload nginx.service"
+	elif test -s "$HOME/.acme.sh/$your_domain/fullchain.cer"; then
+		"$HOME/.acme.sh/acme.sh" --install-cert -d "$your_domain" \
+			--key-file /usr/src/trojan-cert/private.key \
+			--fullchain-file /usr/src/trojan-cert/fullchain.cer \
+			--reloadcmd "systemctl force-reload nginx.service"
+	fi
 	if test -s /usr/src/trojan-cert/fullchain.cer; then
         cd /usr/src
 	#wget https://github.com/trojan-gfw/trojan/releases/download/v1.13.0/trojan-1.13.0-linux-amd64.tar.xz
